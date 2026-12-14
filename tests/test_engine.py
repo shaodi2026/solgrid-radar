@@ -9,6 +9,7 @@ from fixtures import Candle, build_fixtures  # noqa: E402
 from coingecko_client import CoinGeckoClient, plan_config  # noqa: E402
 from risk import annualized_volatility, score_token, window_drawdown  # noqa: E402
 from run_backtest import parse_args  # noqa: E402
+from solana_rpc import SolanaRPC  # noqa: E402
 
 
 def sawtooth(n=400, base=100.0, amp=0.15, period=40):
@@ -241,6 +242,55 @@ def test_coingecko_plan_routing():
     c = CoinGeckoClient(api_key="test-key", plan="analyst")
     assert c.base.endswith("pro-api.coingecko.com/api/v3") and c.header == "x-cg-pro-api-key"
     assert CoinGeckoClient(api_key="").configured is False
+
+
+def test_solana_top10_holder_share_hardening():
+    # Offline fake: overrides call() so no network is touched.
+    class FakeRPC(SolanaRPC):
+        def __init__(self, supply, largest):
+            super().__init__(url="http://127.0.0.1.invalid")
+            self._supply, self._largest, self.calls = supply, largest, 0
+
+        def call(self, method, params):
+            self.calls += 1
+            if method == "getTokenSupply":
+                return {"value": self._supply}
+            assert method == "getTokenLargestAccounts"
+            return {"value": self._largest}
+
+    acct = lambda v: {"uiAmountString": str(v)}  # noqa: E731
+    # Normal share, and only the first 10 accounts count.
+    rpc = FakeRPC(acct(1000), [acct(50)] * 10 + [acct(900)])
+    assert rpc.top10_holder_share("Mint111") == 0.5
+    # Slot skew between the two calls can push the ratio above 1: clamp it
+    # into risk.score_token's [0, 1] range instead of crashing the live run.
+    rpc = FakeRPC(acct(100), [acct(60), acct(60)])
+    assert rpc.top10_holder_share("Mint111") == 1.0
+    # uiAmount fallback when uiAmountString is null.
+    rpc = FakeRPC({"uiAmountString": None, "uiAmount": 200.0},
+                  [{"uiAmountString": None, "uiAmount": 50.0}])
+    assert rpc.top10_holder_share("Mint111") == 0.25
+    # Zero supply must fail loudly, not report 0.0 (safest-looking score);
+    # the live loader catches this and keeps the fixture share with a warning.
+    for supply, largest, label in [
+            (acct(0), [acct(1)], "zero supply"),
+            ({"uiAmountString": None, "uiAmount": None}, [], "missing supply"),
+            (acct(100), [{"uiAmountString": "-5"}], "negative account"),
+            (acct(100), [{"amount": "5"}], "account without ui amount")]:
+        try:
+            FakeRPC(supply, largest).top10_holder_share("Mint111")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for {label}")
+    # Empty mint is rejected before any RPC call is spent.
+    rpc = FakeRPC(acct(100), [])
+    try:
+        rpc.top10_holder_share("  ")
+    except ValueError:
+        assert rpc.calls == 0
+    else:
+        raise AssertionError("expected ValueError for blank mint")
 
 
 if __name__ == "__main__":

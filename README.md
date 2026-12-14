@@ -83,7 +83,9 @@ Solana integration is read-only JSON-RPC against a public endpoint by
 default (`SOLANA_RPC_URL` can point elsewhere):
 
 - `getTokenSupply` + `getTokenLargestAccounts` — top-10 holder share
-  (the concentration factor of the risk radar)
+  (the concentration factor of the risk radar). Zero/missing supply fails
+  loudly instead of reporting a safest-looking 0.0 share, and slot skew
+  between the two calls is clamped to a share of at most 1.0
 - `getAccountInfo` — mint account sanity check
 
 Pool discovery goes through CoinGecko's onchain endpoints for the Solana
@@ -94,7 +96,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (14 checks)
+python3 tests/test_engine.py           # self-tests (15 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys
