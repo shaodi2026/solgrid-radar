@@ -12,10 +12,13 @@ Strategy semantics (paper trading only, spot long, no leverage):
   Mirrors the operator's -20% rule.
 - Fill model: a level is filled if the candle range touches it. No slippage;
   results are therefore optimistic vs live DEX execution. Documented in README.
-- Input validation: empty candle series, non-positive capital/prices and
-  out-of-range strategy parameters raise ValueError up front instead of
-  crashing mid-run (IndexError / ZeroDivisionError) or silently producing
-  meaningless equity curves.
+- Input validation: empty candle series, non-positive or non-finite
+  (NaN/inf) capital/prices, malformed OHLC (high below the open/close range
+  or low above it) and out-of-range strategy parameters raise ValueError up
+  front instead of crashing mid-run (IndexError / ZeroDivisionError) or
+  silently producing meaningless equity curves. NaN needs explicit checks:
+  every NaN comparison is False, so plain `<= 0` guards let it through and
+  the whole curve comes out NaN.
 """
 from __future__ import annotations
 
@@ -33,9 +36,9 @@ class GridConfig:
     def __post_init__(self):
         if not 0 < self.band_pct < 1:
             raise ValueError(f"band_pct must be in (0, 1), got {self.band_pct}")
-        if not isinstance(self.grids, int) or self.grids < 1:
+        if not isinstance(self.grids, int) or isinstance(self.grids, bool) or self.grids < 1:
             raise ValueError(f"grids must be a positive int, got {self.grids!r}")
-        if self.per_grid_usd <= 0:
+        if not math.isfinite(self.per_grid_usd) or self.per_grid_usd <= 0:
             raise ValueError(f"per_grid_usd must be > 0, got {self.per_grid_usd}")
         _validate_fee_rate(self.fee_rate)
 
@@ -48,17 +51,23 @@ def _validate_fee_rate(fee_rate: float) -> None:
 def _validate_candles_capital(candles, capital: float) -> None:
     if not candles:
         raise ValueError("candles must not be empty")
-    if capital <= 0:
+    if not math.isfinite(capital) or capital <= 0:
         raise ValueError(f"capital must be > 0, got {capital}")
     for c in candles:
-        if c.close <= 0:
-            raise ValueError(f"candle close must be > 0, got {c.close} at ts={c.ts}")
+        for name in ("open", "high", "low", "close"):
+            v = getattr(c, name)
+            if not math.isfinite(v) or v <= 0:
+                raise ValueError(f"candle {name} must be > 0, got {v} at ts={c.ts}")
+        if c.high < max(c.open, c.close) or c.low > min(c.open, c.close):
+            raise ValueError(
+                f"candle OHLC inconsistent (o={c.open} h={c.high} l={c.low} "
+                f"c={c.close}) at ts={c.ts}")
 
 
 def _validate_breaker(breaker_ratio: float, resume_ratio: float) -> None:
     if not 0 < breaker_ratio < 1:
         raise ValueError(f"breaker_ratio must be in (0, 1), got {breaker_ratio}")
-    if resume_ratio <= breaker_ratio:
+    if not math.isfinite(resume_ratio) or resume_ratio <= breaker_ratio:
         raise ValueError(
             f"resume_ratio ({resume_ratio}) must exceed breaker_ratio "
             f"({breaker_ratio}) or the breaker can never stay latched")
@@ -166,7 +175,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
     _validate_candles_capital(candles, capital)
     _validate_fee_rate(fee_rate)
     _validate_breaker(breaker_ratio, resume_ratio)
-    if daily_usd <= 0:
+    if not math.isfinite(daily_usd) or daily_usd <= 0:
         raise ValueError(f"daily_usd must be > 0, got {daily_usd}")
     cash, qty, fees, buys = capital, 0.0, 0.0, 0
     breaker_on, breaker_events = False, 0

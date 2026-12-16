@@ -126,6 +126,36 @@ def test_invalid_inputs_raise_value_error():
     assert r.fees_paid == 0 and len(r.equity_curve) == len(c)
 
 
+def test_nonfinite_and_malformed_inputs_raise_value_error():
+    c = sawtooth(n=48)
+    nan, inf = float("nan"), float("inf")
+    # NaN comparisons are all False, so plain <= 0 guards used to let these
+    # through and emit NaN equity curves instead of failing fast.
+    _expect_value_error(lambda: run_buy_hold(c, nan), "capital NaN")
+    _expect_value_error(lambda: run_buy_hold(c, inf), "capital inf")
+    _expect_value_error(lambda: GridConfig(per_grid_usd=nan), "per_grid NaN")
+    _expect_value_error(lambda: run_dca(c, 10000, daily_usd=nan), "daily NaN")
+    _expect_value_error(lambda: run_grid(c, 10000, GridConfig(), resume_ratio=nan),
+                        "resume NaN")
+    _expect_value_error(lambda: GridConfig(grids=True), "grids bool is not a count")
+    nan_close = [Candle(1759276800, 100.0, 101.0, 99.0, nan, 1.0)]
+    _expect_value_error(lambda: run_buy_hold(nan_close, 10000), "close NaN")
+    inf_high = [Candle(1759276800, 100.0, inf, 99.0, 100.0, 1.0)]
+    _expect_value_error(lambda: run_grid(inf_high, 10000, GridConfig()), "high inf")
+    # Malformed OHLC would let the grid fill at impossible levels.
+    inverted = [Candle(1759276800, 100.0, 90.0, 110.0, 100.0, 1.0)]
+    _expect_value_error(lambda: run_grid(inverted, 10000, GridConfig()),
+                        "high < low")
+    # argparse float() happily parses 'nan'/'inf' from the command line.
+    _expect_value_error(lambda: parse_args(["--capital", "nan"]), "CLI capital nan")
+    _expect_value_error(lambda: parse_args(["--dca-daily", "inf"]), "CLI dca inf")
+    _expect_value_error(lambda: parse_args(["--resume", "nan"]), "CLI resume nan")
+    # Valid series still run and stay finite end to end.
+    r = run_grid(c, 10000, GridConfig())
+    assert math.isfinite(r.final_equity)
+    assert all(math.isfinite(eq) for _, eq in r.equity_curve)
+
+
 def test_cli_defaults_match_legacy_setup():
     a = parse_args([])
     assert a.live is False

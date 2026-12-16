@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from dataclasses import asdict
@@ -55,9 +56,9 @@ def parse_args(argv=None):
     p.add_argument("--resume", type=float, default=0.85,
                    help="breaker resume ratio; must exceed --breaker (default %(default)s)")
     args = p.parse_args(argv)
-    if args.capital <= 0:
+    if not math.isfinite(args.capital) or args.capital <= 0:
         raise ValueError(f"--capital must be > 0, got {args.capital}")
-    if args.dca_daily <= 0:
+    if not math.isfinite(args.dca_daily) or args.dca_daily <= 0:
         raise ValueError(f"--dca-daily must be > 0, got {args.dca_daily}")
     # GridConfig validates band/grids/per-grid/fee ranges; constructing one
     # here surfaces those errors before any data loading happens.
@@ -65,7 +66,7 @@ def parse_args(argv=None):
                per_grid_usd=args.per_grid_usd, fee_rate=args.fee_rate)
     if not 0 < args.breaker < 1:
         raise ValueError(f"--breaker must be in (0, 1), got {args.breaker}")
-    if args.resume <= args.breaker:
+    if not math.isfinite(args.resume) or args.resume <= args.breaker:
         raise ValueError(
             f"--resume ({args.resume}) must exceed --breaker ({args.breaker})")
     return args
