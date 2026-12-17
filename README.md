@@ -59,7 +59,9 @@ CoinGecko is the product's data core. The API key is read from the
 `https://api.coingecko.com/api/v3` + `x-cg-demo-api-key`; paid plans
 (Analyst/Lite/Pro — the hackathon key is Analyst) use
 `https://pro-api.coingecko.com/api/v3` + `x-cg-pro-api-key`. A `/key`
-preflight verifies the key/plan pair before any data calls.
+preflight verifies the key/plan pair before any data calls. An unknown
+`COINGECKO_PLAN` value is rejected up front instead of silently falling
+back to the demo host, where a paid key would fail with a misleading 401.
 
 - `GET /coins/{id}/market_chart` — 90 days of hourly price history (backtest input)
 - `GET /coins/markets` — market cap / volume snapshot (risk factor)
@@ -96,7 +98,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (16 checks)
+python3 tests/test_engine.py           # self-tests (17 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys

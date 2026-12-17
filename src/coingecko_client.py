@@ -29,18 +29,50 @@ import urllib.request
 DEMO_BASE = "https://api.coingecko.com/api/v3"
 PRO_BASE = "https://pro-api.coingecko.com/api/v3"
 PAID_PLANS = {"analyst", "lite", "pro", "enterprise", "basic", "paid"}
+KNOWN_PLANS = PAID_PLANS | {"demo"}
+OHLCV_TIMEFRAMES = {"minute", "hour", "day"}
 
 
 def plan_config(plan: str) -> tuple[str, str]:
-    """Return (base_url, auth_header_name) for a plan name."""
-    if (plan or "").strip().lower() in PAID_PLANS:
+    """Return (base_url, auth_header_name) for a plan name.
+
+    An empty plan means demo (the no-key default). Any other unknown name
+    raises instead of silently falling back to the demo host: a typo such
+    as COINGECKO_PLAN=analyist would otherwise send a paid key to the demo
+    host and surface as a misleading HTTP 401 about the key itself.
+    """
+    name = (plan or "").strip().lower()
+    if name in PAID_PLANS:
         return PRO_BASE, "x-cg-pro-api-key"
-    return DEMO_BASE, "x-cg-demo-api-key"
+    if name in ("", "demo"):
+        return DEMO_BASE, "x-cg-demo-api-key"
+    raise ValueError(
+        f"unknown CoinGecko plan {name!r}; expected one of "
+        f"{', '.join(sorted(KNOWN_PLANS))}")
+
+
+def _path_segment(value: str, label: str) -> str:
+    """Validate an id/address for use as one URL path segment."""
+    text = (value or "").strip() if isinstance(value, str) else ""
+    if not text:
+        raise ValueError(f"{label} must be a non-empty string")
+    # Quote so an id containing '/' or '?' cannot rewrite the endpoint.
+    return urllib.parse.quote(text, safe="")
+
+
+def _positive_int(value, label: str, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{label} must be a positive integer")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{label} must be at most {maximum}")
+    return value
 
 
 class CoinGeckoClient:
     def __init__(self, api_key: str | None = None, plan: str | None = None):
-        self.api_key = api_key or os.environ.get("COINGECKO_API_KEY", "")
+        # Strip stray whitespace/newlines from env or shell exports; a
+        # whitespace-only key counts as unconfigured, not as a credential.
+        self.api_key = (api_key or os.environ.get("COINGECKO_API_KEY", "")).strip()
         self.plan = (plan or os.environ.get("COINGECKO_PLAN", "demo")).strip().lower()
         self.base, self.header = plan_config(self.plan)
 
@@ -75,27 +107,49 @@ class CoinGeckoClient:
 
     def market_chart(self, coin_id: str, days: int = 90) -> dict:
         """Hourly granularity for 1-90 days; returns prices/market_caps/total_volumes."""
-        return self._get(f"/coins/{coin_id}/market_chart",
-                         {"vs_currency": "usd", "days": days})
+        coin = _path_segment(coin_id, "coin_id")
+        return self._get(f"/coins/{coin}/market_chart",
+                         {"vs_currency": "usd",
+                          "days": _positive_int(days, "days", 3650)})
 
     def markets(self, coin_ids: list) -> list:
+        if not isinstance(coin_ids, (list, tuple)) or not coin_ids:
+            raise ValueError("coin_ids must be a non-empty list")
+        ids = []
+        for coin_id in coin_ids:
+            text = coin_id.strip() if isinstance(coin_id, str) else ""
+            if not text:
+                raise ValueError("coin_ids must contain only non-empty strings")
+            if text not in ids:  # dedupe, keep caller order
+                ids.append(text)
         return self._get("/coins/markets", {
-            "vs_currency": "usd", "ids": ",".join(coin_ids),
+            "vs_currency": "usd", "ids": ",".join(ids),
             "price_change_percentage": "24h,7d"})
 
     def search_pools(self, query: str) -> dict:
-        return self._get("/onchain/search/pools", {"query": query})
+        text = query.strip() if isinstance(query, str) else ""
+        if not text:
+            raise ValueError("query must be a non-empty string")
+        return self._get("/onchain/search/pools", {"query": text})
 
     def token_top_pools(self, mint: str, network: str = "solana") -> dict:
-        return self._get(f"/onchain/networks/{network}/tokens/{mint}",
+        net = _path_segment(network, "network")
+        token = _path_segment(mint, "mint")
+        return self._get(f"/onchain/networks/{net}/tokens/{token}",
                          {"include": "top_pools"})
 
     def pool_ohlcv(self, pool_address: str, timeframe: str = "hour",
                    aggregate: int = 1, limit: int = 1000,
                    network: str = "solana") -> list:
         """Returns ohlcv_list rows: [ts, open, high, low, close, volume]."""
+        if timeframe not in OHLCV_TIMEFRAMES:
+            raise ValueError(
+                f"timeframe must be one of {', '.join(sorted(OHLCV_TIMEFRAMES))}")
+        net = _path_segment(network, "network")
+        pool = _path_segment(pool_address, "pool_address")
         data = self._get(
-            f"/onchain/networks/{network}/pools/{pool_address}/ohlcv/{timeframe}",
-            {"aggregate": aggregate, "limit": limit, "currency": "usd",
-             "include_empty_intervals": "true"})
+            f"/onchain/networks/{net}/pools/{pool}/ohlcv/{timeframe}",
+            {"aggregate": _positive_int(aggregate, "aggregate"),
+             "limit": _positive_int(limit, "limit", 1000),
+             "currency": "usd", "include_empty_intervals": "true"})
         return data.get("data", {}).get("attributes", {}).get("ohlcv_list", [])

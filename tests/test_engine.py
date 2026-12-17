@@ -323,6 +323,56 @@ def test_solana_top10_holder_share_hardening():
         raise AssertionError("expected ValueError for blank mint")
 
 
+def test_coingecko_client_input_validation():
+    # Offline fake: captures _get calls so no network is touched and we can
+    # prove invalid inputs are rejected before any API credit is spent.
+    class FakeClient(CoinGeckoClient):
+        def __init__(self):
+            super().__init__(api_key="test-key", plan="demo")
+            self.calls = []
+
+        def _get(self, path, params=None):
+            self.calls.append((path, params))
+            return {"data": {"attributes": {"ohlcv_list": [[1, 2, 3, 4, 5, 6]]}}}
+
+    # Unknown plan must fail fast, not silently use the demo host (a typo
+    # would otherwise look like a rejected paid key). Empty still = demo.
+    _expect_value_error(lambda: plan_config("analyist"), "unknown plan typo")
+    _expect_value_error(lambda: CoinGeckoClient(api_key="k", plan="gold"),
+                        "unknown plan at construction")
+    assert plan_config("")[0].endswith("api.coingecko.com/api/v3")
+    assert plan_config(" Analyst ")[1] == "x-cg-pro-api-key"
+    # Whitespace-only key is unconfigured; padded real key is trimmed.
+    assert CoinGeckoClient(api_key="  \n ").configured is False
+    assert CoinGeckoClient(api_key="  abc\n").api_key == "abc"
+
+    c = FakeClient()
+    for fn, label in [
+            (lambda: c.market_chart("  "), "blank coin_id"),
+            (lambda: c.market_chart("solana", days=0), "days=0"),
+            (lambda: c.market_chart("solana", days=True), "days bool"),
+            (lambda: c.markets([]), "empty coin_ids"),
+            (lambda: c.markets(["solana", " "]), "blank id in coin_ids"),
+            (lambda: c.search_pools(""), "blank pool query"),
+            (lambda: c.token_top_pools(""), "blank mint"),
+            (lambda: c.pool_ohlcv("Pool111", timeframe="week"), "bad timeframe"),
+            (lambda: c.pool_ohlcv("Pool111", limit=1001), "limit over cap"),
+            (lambda: c.pool_ohlcv("Pool111", aggregate=0), "aggregate=0")]:
+        _expect_value_error(fn, label)
+    assert c.calls == [], "invalid inputs must not reach the API"
+
+    # Valid calls still work; ids are quoted into one path segment and
+    # duplicate market ids are deduped in caller order.
+    c.market_chart("solana", days=30)
+    assert c.calls[-1][0] == "/coins/solana/market_chart"
+    assert c.calls[-1][1]["days"] == 30
+    c.markets(["solana", "jupiter", "solana"])
+    assert c.calls[-1][1]["ids"] == "solana,jupiter"
+    rows = c.pool_ohlcv("Pool/111", timeframe="hour", limit=10)
+    assert rows == [[1, 2, 3, 4, 5, 6]]
+    assert "Pool%2F111" in c.calls[-1][0]
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
