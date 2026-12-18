@@ -50,6 +50,10 @@ python3 src/mcp_server.py   # stdio JSON-RPC; add to your MCP client config
 ```
 
 Paper trading only — the server has no wallet, signing, or order code paths.
+Requests are validated before any data loads: unknown tools, misspelled
+argument names, a non-boolean `live` flag and boolean/non-finite numbers
+are rejected instead of silently coerced, and malformed JSON returns a
+JSON-RPC parse error without killing the server.
 
 ## How CoinGecko API is used
 
@@ -98,7 +102,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (17 checks)
+python3 tests/test_engine.py           # self-tests (18 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys

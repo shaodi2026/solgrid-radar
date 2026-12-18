@@ -13,8 +13,16 @@ Tools:
   risk_score      — five-factor risk score (0-100, higher = riskier).
 
 Run:  python3 src/mcp_server.py
+
+Requests are validated before any data loads: a non-object request, a
+non-boolean ``live`` flag (the string "false" must never enable live
+data), boolean/non-finite numbers, blank tokens, unknown tools and
+misspelled argument names are rejected instead of being silently
+coerced or ignored. Malformed JSON gets a JSON-RPC parse error and
+never kills the server loop.
 """
 import json
+import math
 import os
 import sys
 
@@ -90,9 +98,38 @@ def _summarize(res) -> dict:
     }
 
 
+_TOOL_ARGS = {
+    "backtest_token": {"token", "capital_usd", "fee_rate", "live"},
+    "risk_score": {"token", "live"},
+}
+
+
+def _validate_call(name, args) -> tuple[str, bool]:
+    """Reject malformed tool calls before loading any (possibly live) data."""
+    if name not in _TOOL_ARGS:
+        raise ValueError(f"unknown tool: {name}")
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    unknown = sorted(set(args) - _TOOL_ARGS[name])
+    if unknown:
+        raise ValueError(f"unknown argument(s) for {name}: {unknown}")
+    token = args.get("token")
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("token must be a non-empty string")
+    live = args.get("live", False)
+    if not isinstance(live, bool):
+        raise ValueError("live must be a boolean")
+    for key in ("capital_usd", "fee_rate"):
+        if key in args:
+            value = args[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value):
+                raise ValueError(f"{key} must be a finite number")
+    return token.strip().upper(), live
+
+
 def call_tool(name: str, args: dict) -> dict:
-    token = str(args.get("token", "")).upper()
-    live = bool(args.get("live", False))
+    token, live = _validate_call(name, args)
     entry = _load(token, live)
     candles = entry.candles
     if name == "backtest_token":
@@ -120,12 +157,17 @@ def call_tool(name: str, args: dict) -> dict:
             top10_holder_share=entry.top10_holder_share,
         )
         return {"token": token, "mode": "live" if live else "synthetic-fixture", **score}
-    raise ValueError(f"unknown tool: {name}")
+    raise AssertionError("unreachable: _validate_call rejects unknown tools")
 
 
-def handle(req: dict):
+def handle(req):
+    if not isinstance(req, dict):
+        return {"jsonrpc": "2.0", "id": None,
+                "error": {"code": -32600, "message": "invalid request: not an object"}}
     method = req.get("method", "")
     rid = req.get("id")
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": rid, "result": {}}
     if method == "initialize":
         return {"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": "2024-11-05",
@@ -137,6 +179,8 @@ def handle(req: dict):
     if method == "tools/call":
         params = req.get("params", {})
         try:
+            if not isinstance(params, dict):
+                raise ValueError("params must be an object")
             out = call_tool(params.get("name", ""), params.get("arguments", {}))
             return {"jsonrpc": "2.0", "id": rid, "result": {
                 "content": [{"type": "text", "text": json.dumps(out, indent=2)}],
@@ -158,9 +202,17 @@ def main() -> None:
             continue
         try:
             req = json.loads(line)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            resp = {"jsonrpc": "2.0", "id": None,
+                    "error": {"code": -32700, "message": f"parse error: {exc.msg}"}}
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
             continue
-        resp = handle(req)
+        try:
+            resp = handle(req)
+        except Exception as exc:  # one bad request must not kill the server
+            resp = {"jsonrpc": "2.0", "id": req.get("id") if isinstance(req, dict) else None,
+                    "error": {"code": -32603, "message": f"internal error: {exc}"}}
         if resp is not None:
             sys.stdout.write(json.dumps(resp) + "\n")
             sys.stdout.flush()

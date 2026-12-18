@@ -10,6 +10,7 @@ from coingecko_client import CoinGeckoClient, plan_config  # noqa: E402
 from risk import annualized_volatility, score_token, window_drawdown  # noqa: E402
 from run_backtest import parse_args  # noqa: E402
 from solana_rpc import SolanaRPC  # noqa: E402
+from mcp_server import call_tool as mcp_call_tool, handle as mcp_handle  # noqa: E402
 
 
 def sawtooth(n=400, base=100.0, amp=0.15, period=40):
@@ -372,6 +373,50 @@ def test_coingecko_client_input_validation():
     assert rows == [[1, 2, 3, 4, 5, 6]]
     assert "Pool%2F111" in c.calls[-1][0]
 
+
+def test_mcp_server_request_validation():
+    # Protocol basics: ping answers, notifications stay silent, a
+    # non-object request is an invalid-request error, not a crash.
+    assert mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "ping"})["result"] == {}
+    assert mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    bad = mcp_handle(["not", "an", "object"])
+    assert bad["error"]["code"] == -32600 and bad["id"] is None
+    listed = mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert [t["name"] for t in listed["result"]["tools"]] == ["backtest_token", "risk_score"]
+
+    # Unknown tools are rejected before any token data loads, so the
+    # error names the tool even when the token is also bogus.
+    try:
+        mcp_call_tool("nope", {"token": "ZZZ"})
+    except ValueError as exc:
+        assert "unknown tool" in str(exc)
+    else:
+        raise AssertionError("expected ValueError for unknown tool")
+
+    # Strict argument types: the string "false" must never enable live
+    # data, booleans are not numbers, NaN/inf and misspelled argument
+    # names are rejected instead of silently using defaults.
+    for args, label in [
+            ({"token": "SOL", "live": "false"}, "live as string"),
+            ({"token": "SOL", "capital_usd": True}, "capital bool"),
+            ({"token": "SOL", "capital_usd": "10000"}, "capital string"),
+            ({"token": "SOL", "fee_rate": float("nan")}, "fee NaN"),
+            ({"token": "SOL", "capital": 5000}, "misspelled capital_usd"),
+            ({"token": "  "}, "blank token"),
+            ({"token": 123}, "token not a string")]:
+        _expect_value_error(lambda a=args: mcp_call_tool("backtest_token", a), label)
+    _expect_value_error(lambda: mcp_call_tool("risk_score", None), "arguments not object")
+
+    # tools/call with null arguments surfaces as a tool error reply.
+    resp = mcp_handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                       "params": {"name": "risk_score", "arguments": None}})
+    assert resp["result"]["isError"] is True
+
+    # Valid fixture calls still work end to end through the handler.
+    ok = mcp_handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                     "params": {"name": "risk_score", "arguments": {"token": " sol "}}})
+    assert "isError" not in ok["result"]
+    assert '"token": "SOL"' in ok["result"]["content"][0]["text"]
 
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
