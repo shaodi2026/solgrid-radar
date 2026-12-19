@@ -1,11 +1,14 @@
 """Self-tests: run with `python3 -m pytest tests/` or `python3 tests/test_engine.py`."""
+import copy
+import json
 import math
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from engine import GridConfig, run_buy_hold, run_dca, run_grid  # noqa: E402
-from fixtures import Candle, build_fixtures  # noqa: E402
+from fixtures import Candle, build_fixtures, load_fixtures, write_fixtures  # noqa: E402
 from coingecko_client import CoinGeckoClient, plan_config  # noqa: E402
 from risk import annualized_volatility, score_token, window_drawdown  # noqa: E402
 from run_backtest import parse_args  # noqa: E402
@@ -417,6 +420,60 @@ def test_mcp_server_request_validation():
                      "params": {"name": "risk_score", "arguments": {"token": " sol "}}})
     assert "isError" not in ok["result"]
     assert '"token": "SOL"' in ok["result"]["content"][0]["text"]
+
+def test_fixture_file_validation():
+    # Round-trip: what write_fixtures writes, load_fixtures reads back,
+    # including a bare filename with no parent directory (previously a
+    # FileNotFoundError from makedirs("")).
+    with tempfile.TemporaryDirectory() as tmp:
+        nested = os.path.join(tmp, "sub", "fixtures.json")
+        write_fixtures(nested)
+        loaded = load_fixtures(nested)
+        assert sorted(loaded) == ["BONK", "JUP", "RAY", "SOL"]
+        assert all(len(t.candles) == 2160 for t in loaded.values())
+        cwd = os.getcwd()
+        try:
+            os.chdir(tmp)
+            write_fixtures("bare.json")
+            assert sorted(load_fixtures("bare.json")) == sorted(loaded)
+        finally:
+            os.chdir(cwd)
+
+        with open(nested, encoding="utf-8") as f:
+            good = json.load(f)
+
+        def mutated(fn, label):
+            payload = copy.deepcopy(good)
+            fn(payload)
+            bad = os.path.join(tmp, "bad.json")
+            with open(bad, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            _expect_value_error(lambda: load_fixtures(bad), label)
+
+        # Structural damage must fail at load with a named field, not deep
+        # inside the engine or silently as plausible-looking garbage.
+        mutated(lambda p: p.update(tokens={}), "empty tokens")
+        mutated(lambda p: p["tokens"]["SOL"].update(symbol="XXX"),
+                "symbol/key mismatch")
+        mutated(lambda p: p["tokens"]["SOL"].update(market_cap_usd=-1),
+                "negative market cap")
+        mutated(lambda p: p["tokens"]["SOL"].update(top10_holder_share=1.5),
+                "share over 1")
+        mutated(lambda p: p["tokens"]["SOL"].update(candles=[]),
+                "empty candles")
+        mutated(lambda p: p["tokens"]["SOL"]["candles"][0].update(close=True),
+                "bool close")
+        mutated(lambda p: p["tokens"]["SOL"]["candles"][0].update(
+            high=p["tokens"]["SOL"]["candles"][0]["low"]), "inverted high/low")
+        mutated(lambda p: p["tokens"]["SOL"]["candles"][1].update(
+            ts=p["tokens"]["SOL"]["candles"][0]["ts"]), "duplicate timestamp")
+        mutated(lambda p: p["tokens"]["SOL"].update(surprise=1),
+                "unknown token field")
+        broken = os.path.join(tmp, "broken.json")
+        with open(broken, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        _expect_value_error(lambda: load_fixtures(broken), "invalid JSON")
+
 
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

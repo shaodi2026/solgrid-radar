@@ -81,7 +81,11 @@ SOL (large cap), JUP (mid-cap aggregator), BONK (high-volatility memecoin)
 and RAY (smaller DEX-governance token with the highest top-10 holder
 concentration) — so each risk factor has a fixture where it visibly moves
 the score. The live findings table below is the earlier three-token
-snapshot and is kept as recorded.
+snapshot and is kept as recorded. Fixture files are validated on load
+(symbol/key match, finite non-negative market inputs, OHLC bracketing,
+strictly increasing timestamps), so a hand-edited or truncated
+`data/fixtures.json` fails immediately with the offending token and field
+named instead of producing plausible-looking garbage downstream.
 
 ## How Solana is used
 
@@ -102,7 +106,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (18 checks)
+python3 tests/test_engine.py           # self-tests (19 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys
