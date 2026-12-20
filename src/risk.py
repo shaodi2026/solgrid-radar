@@ -14,6 +14,14 @@ crashed inside math.log, and garbage market inputs were clamped into a
 plausible-looking score. Zero market cap or zero pool liquidity stay valid:
 they mean "no measurable size/liquidity" and score as maximum risk for that
 factor, which is the honest reading.
+
+Timeframe awareness: volatility annualizes from the median candle interval
+derived from timestamps, and 24h turnover sums only candles inside the last
+24 hours. Both used to hard-code hourly candles (sqrt(24*365) and the last
+24 rows), so feeding daily candles overstated annualized volatility by
+sqrt(24) and reported 24 days of volume as one day's turnover. Timestamps
+must be finite and strictly increasing; out-of-order rows previously
+produced silently wrong returns and drawdowns. Hourly input is unchanged.
 """
 from __future__ import annotations
 
@@ -28,7 +36,16 @@ def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
 def _validate_candles(candles) -> None:
     if not candles:
         raise ValueError("candles must not be empty")
+    prev_ts = None
     for c in candles:
+        if isinstance(c.ts, bool) or not isinstance(c.ts, (int, float)) \
+                or not math.isfinite(c.ts):
+            raise ValueError(f"candle ts must be a finite number, got {c.ts!r}")
+        if prev_ts is not None and c.ts <= prev_ts:
+            raise ValueError(
+                f"candle timestamps must be strictly increasing, "
+                f"got ts={c.ts} after ts={prev_ts}")
+        prev_ts = c.ts
         if not math.isfinite(c.close) or c.close <= 0:
             raise ValueError(f"candle close must be > 0, got {c.close} at ts={c.ts}")
         if not math.isfinite(c.volume) or c.volume < 0:
@@ -52,7 +69,11 @@ def annualized_volatility(candles) -> float:
             for i in range(1, len(candles))]
     if len(rets) < 2:
         return 0.0
-    return statistics.pstdev(rets) * math.sqrt(24 * 365)
+    # Annualize by the actual candle interval (median gap, so a few missing
+    # candles do not skew it): hourly -> sqrt(8760), daily -> sqrt(365).
+    gaps = [candles[i].ts - candles[i - 1].ts for i in range(1, len(candles))]
+    periods_per_year = 365 * 24 * 3600 / statistics.median(gaps)
+    return statistics.pstdev(rets) * math.sqrt(periods_per_year)
 
 
 def window_drawdown(candles) -> float:
@@ -69,7 +90,10 @@ def score_token(candles, market_cap_usd: float, pool_liquidity_usd: float,
     _validate_market_inputs(market_cap_usd, pool_liquidity_usd, top10_holder_share)
     vol = annualized_volatility(candles)
     dd = window_drawdown(candles)
-    last24_vol = sum(c.volume for c in candles[-24:])  # fixture units / USD when live
+    # Volume inside the trailing 24 hours by timestamp, not the last 24
+    # rows: on daily candles the old slice summed 24 days as "24h" turnover.
+    last_ts = candles[-1].ts
+    last24_vol = sum(c.volume for c in candles if c.ts > last_ts - 24 * 3600)
     turnover = last24_vol / pool_liquidity_usd if pool_liquidity_usd else 0.0
 
     f_vol = _clamp(vol / 2.5)                                   # 250% ann. vol -> max

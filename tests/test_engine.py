@@ -475,6 +475,40 @@ def test_fixture_file_validation():
         _expect_value_error(lambda: load_fixtures(broken), "invalid JSON")
 
 
+def test_risk_timeframe_awareness():
+    # Same closes on hourly vs daily timestamps: annualized volatility must
+    # scale by sqrt(24), not report the hourly figure for both. The old
+    # hard-coded sqrt(24*365) overstated daily-candle volatility ~4.9x.
+    closes = [100.0, 104.0, 97.0, 103.0, 95.0, 102.0, 99.0, 106.0]
+    hourly = [Candle(1759276800 + i * 3600, p, p, p, p, 10.0)
+              for i, p in enumerate(closes)]
+    daily = [Candle(1759276800 + i * 86400, p, p, p, p, 10.0)
+             for i, p in enumerate(closes)]
+    vol_h, vol_d = annualized_volatility(hourly), annualized_volatility(daily)
+    assert vol_h > 0 and abs(vol_h / vol_d - math.sqrt(24)) < 1e-9, (vol_h, vol_d)
+    # 24h turnover counts only the trailing day: 30 daily candles of volume
+    # 10 against $1000 liquidity is 0.01, not 24 rows' worth (0.24).
+    daily30 = [Candle(1759276800 + i * 86400, 100.0, 100.0, 100.0, 100.0, 10.0)
+               for i in range(30)]
+    r = score_token(daily30, 1e9, 1000.0, 0.2)
+    assert r["factors"]["liquidity"]["turnover_24h"] == 0.01, r["factors"]
+    # Hourly regression: last 24 hourly candles still sum to 24h turnover.
+    hourly30 = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 10.0)
+                for i in range(30)]
+    r = score_token(hourly30, 1e9, 1000.0, 0.2)
+    assert r["factors"]["liquidity"]["turnover_24h"] == 0.24, r["factors"]
+    # Out-of-order / duplicate / non-finite timestamps fail fast instead of
+    # silently producing wrong returns and drawdowns.
+    shuffled = hourly[:]
+    shuffled[2], shuffled[3] = shuffled[3], shuffled[2]
+    _expect_value_error(lambda: annualized_volatility(shuffled), "out-of-order ts")
+    dup = hourly[:]
+    dup[1] = Candle(dup[0].ts, 100.0, 100.0, 100.0, 100.0, 1.0)
+    _expect_value_error(lambda: score_token(dup, 1e9, 1e7, 0.2), "duplicate ts")
+    bad_ts = [Candle(float("nan"), 100.0, 100.0, 100.0, 100.0, 1.0)]
+    _expect_value_error(lambda: window_drawdown(bad_ts), "NaN ts")
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

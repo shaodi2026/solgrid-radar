@@ -29,8 +29,10 @@ prior BTC grid/DCA simulation research, but all code here is new.
   top-10 holder concentration (15). Each factor shows its subscore and a plain
   -language warning when it dominates. Invalid inputs (empty price history,
   non-positive prices, negative market cap/liquidity, holder share outside
-  0–100%) are rejected with a clear error instead of being clamped into a
-  plausible-looking score.
+  0–100%, out-of-order timestamps) are rejected with a clear error instead of
+  being clamped into a plausible-looking score. Volatility annualizes from
+  the actual candle interval and 24h turnover sums only the trailing day, so
+  daily candles score correctly instead of being read as hourly ones.
 
 ## Demo
 
