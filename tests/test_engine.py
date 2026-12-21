@@ -11,7 +11,7 @@ from engine import GridConfig, run_buy_hold, run_dca, run_grid  # noqa: E402
 from fixtures import Candle, build_fixtures, load_fixtures, write_fixtures  # noqa: E402
 from coingecko_client import CoinGeckoClient, plan_config  # noqa: E402
 from risk import annualized_volatility, score_token, window_drawdown  # noqa: E402
-from run_backtest import parse_args  # noqa: E402
+from run_backtest import parse_args, select_tokens  # noqa: E402
 from solana_rpc import SolanaRPC  # noqa: E402
 from mcp_server import call_tool as mcp_call_tool, handle as mcp_handle  # noqa: E402
 
@@ -165,6 +165,7 @@ def test_cli_defaults_match_legacy_setup():
     assert a.live is False
     assert (a.capital, a.grids, a.per_grid_usd, a.dca_daily) == (10000.0, 20, 150.0, 50.0)
     assert (a.fee_rate, a.breaker, a.resume) == (0.0025, 0.80, 0.85)
+    assert a.token is None  # no --token: run every token
 
 
 def test_cli_overrides_and_validation():
@@ -507,6 +508,26 @@ def test_risk_timeframe_awareness():
     _expect_value_error(lambda: score_token(dup, 1e9, 1e7, 0.2), "duplicate ts")
     bad_ts = [Candle(float("nan"), 100.0, 100.0, 100.0, 100.0, 1.0)]
     _expect_value_error(lambda: window_drawdown(bad_ts), "NaN ts")
+
+
+
+def test_cli_token_selection():
+    # --token is repeatable, case-insensitive and de-duplicated, so
+    # `--token sol --token SOL --token ray` runs exactly SOL then RAY.
+    a = parse_args(["--token", "sol", "--token", "SOL", "--token", " ray "])
+    assert a.token == ["SOL", "RAY"], a.token
+    _expect_value_error(lambda: parse_args(["--token", "  "]), "blank token")
+    tokens = {"SOL": 1, "RAY": 2, "BONK": 3}
+    assert select_tokens(tokens, None) is tokens
+    assert list(select_tokens(tokens, a.token)) == ["SOL", "RAY"]
+    # A typo must fail fast naming what is available, not silently
+    # produce an empty results file that looks like a successful run.
+    try:
+        select_tokens(tokens, ["SOL", "NOPE"])
+    except ValueError as exc:
+        assert "NOPE" in str(exc) and "BONK" in str(exc), exc
+    else:
+        raise AssertionError("unknown token was accepted")
 
 
 if __name__ == "__main__":

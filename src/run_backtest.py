@@ -4,6 +4,7 @@ Usage:
   python3 src/run_backtest.py            # fixture mode (offline)
   COINGECKO_API_KEY=... python3 src/run_backtest.py --live
   python3 src/run_backtest.py --capital 5000 --grids 30 --fee-rate 0.001
+  python3 src/run_backtest.py --token SOL --token RAY   # subset only
 
 Strategy parameters are CLI options (see --help); defaults reproduce the
 original fixed setup ($10,000 capital, 20 grids, $150/grid, $50/day DCA,
@@ -41,6 +42,10 @@ def parse_args(argv=None):
         description="SolGrid Radar backtest: grid A/B + DCA + buy&hold + risk score")
     p.add_argument("--live", action="store_true",
                    help="use live CoinGecko + Solana RPC data (needs COINGECKO_API_KEY)")
+    p.add_argument("--token", action="append", default=None, metavar="SYMBOL",
+                   help="only run this token symbol (repeatable, case-insensitive; "
+                        "default: all tokens). In --live mode unselected tokens "
+                        "are not fetched, saving API calls")
     p.add_argument("--capital", type=float, default=CAPITAL,
                    help="starting capital in USD (default %(default)s)")
     p.add_argument("--fee-rate", type=float, default=0.0025,
@@ -56,6 +61,18 @@ def parse_args(argv=None):
     p.add_argument("--resume", type=float, default=0.85,
                    help="breaker resume ratio; must exceed --breaker (default %(default)s)")
     args = p.parse_args(argv)
+    if args.token is not None:
+        # Normalize once here so selection and live fetching see canonical
+        # symbols; duplicates collapse, blanks fail fast instead of
+        # silently matching nothing.
+        seen = []
+        for raw in args.token:
+            sym = raw.strip().upper()
+            if not sym:
+                raise ValueError("--token must not be blank")
+            if sym not in seen:
+                seen.append(sym)
+        args.token = seen
     if not math.isfinite(args.capital) or args.capital <= 0:
         raise ValueError(f"--capital must be > 0, got {args.capital}")
     if not math.isfinite(args.dca_daily) or args.dca_daily <= 0:
@@ -72,8 +89,31 @@ def parse_args(argv=None):
     return args
 
 
-def load_live() -> dict:
-    """Replace fixtures with CoinGecko data. Requires COINGECKO_API_KEY."""
+def select_tokens(tokens: dict, requested) -> dict:
+    """Return the requested subset of `tokens`, in requested order.
+
+    `requested=None` (no --token flag) returns everything unchanged.
+    Unknown symbols raise with the available list, so a typo fails fast
+    instead of producing an empty results file that looks like a
+    successful run over zero tokens.
+    """
+    if not requested:
+        return tokens
+    unknown = [sym for sym in requested if sym not in tokens]
+    if unknown:
+        raise ValueError(
+            f"unknown token(s) {', '.join(unknown)}; "
+            f"available: {', '.join(sorted(tokens))}")
+    return {sym: tokens[sym] for sym in requested}
+
+
+def load_live(symbols=None) -> dict:
+    """Replace fixtures with CoinGecko data. Requires COINGECKO_API_KEY.
+
+    When `symbols` is given, only those tokens are fetched: the subset is
+    resolved against the local fixture list before any API call, so a
+    typo fails fast and unselected tokens cost no CoinGecko/RPC quota.
+    """
     from coingecko_client import CoinGeckoClient
     from solana_rpc import SolanaRPC
 
@@ -90,7 +130,8 @@ def load_live() -> dict:
         print(f"[live] CoinGecko /key preflight unavailable ({exc}); "
               f"continuing with configured plan '{cg.plan}'", file=sys.stderr)
     rpc = SolanaRPC()
-    fixtures = load_fixtures(os.path.join(ROOT, "data", "fixtures.json"))
+    fixtures = select_tokens(
+        load_fixtures(os.path.join(ROOT, "data", "fixtures.json")), symbols)
     markets = {m["id"]: m for m in cg.markets([t.coingecko_id for t in fixtures.values()])}
     out = {}
     for sym, t in fixtures.items():
@@ -146,7 +187,8 @@ def main(argv=None) -> None:
     fixture_path = os.path.join(ROOT, "data", "fixtures.json")
     if not os.path.exists(fixture_path):
         write_fixtures(fixture_path)
-    tokens = load_live() if args.live else load_fixtures(fixture_path)
+    tokens = (load_live(args.token) if args.live
+              else select_tokens(load_fixtures(fixture_path), args.token))
 
     results = {"mode": "live" if args.live else "fixture (synthetic data)",
                "capital_usd": args.capital, "tokens": {}}

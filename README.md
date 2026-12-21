@@ -108,7 +108,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (19 checks)
+python3 tests/test_engine.py           # self-tests (21 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys
@@ -121,7 +121,11 @@ for the full list. Defaults reproduce the reference setup ($10,000 capital,
 `python3 src/run_backtest.py --capital 5000 --grids 30 --fee-rate 0.001`
 runs the same A/B comparison at half capital with a denser grid and lower
 fees. Out-of-range combinations (e.g. `--resume` not above `--breaker`) are
-rejected up front with a clear error.
+rejected up front with a clear error. `--token SYMBOL` (repeatable,
+case-insensitive) restricts the run to a subset, e.g.
+`python3 src/run_backtest.py --token SOL --token RAY`; unknown symbols fail
+fast listing what is available, and in `--live` mode unselected tokens are
+not fetched at all, saving CoinGecko/RPC quota.
 
 Then open `web/index.html` in a browser (works from `file://`, no server or
 CDN needed). Results are also written to `data/results.json`.
