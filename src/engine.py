@@ -86,6 +86,7 @@ class BacktestResult:
     realized_grid_profit: float
     fees_paid: float
     breaker_events: int
+    sharpe_ratio: float = 0.0   # annualized, zero risk-free rate (see _sharpe)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
 
@@ -97,6 +98,32 @@ def _metrics(curve: list) -> float:
         if peak > 0:
             max_dd = min(max_dd, eq / peak - 1.0)
     return max_dd * 100.0
+
+
+def _sharpe(curve: list) -> float:
+    """Annualized Sharpe ratio of the equity curve (risk-free rate 0).
+
+    Per-step simple returns are scaled by sqrt(periods per year), where the
+    period length is the median candle interval — the same timeframe-aware
+    convention as risk.annualized_volatility, so hourly and daily runs of
+    the same path stay comparable instead of differing by sqrt(24).
+    A flat curve (zero variance) or fewer than two steps has no meaningful
+    ratio and reports 0.0 rather than dividing by zero.
+    """
+    rets = [curve[i][1] / curve[i - 1][1] - 1.0
+            for i in range(1, len(curve)) if curve[i - 1][1] > 0]
+    if len(rets) < 2:
+        return 0.0
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / len(rets)
+    if var <= 0:
+        return 0.0
+    gaps = sorted(curve[i][0] - curve[i - 1][0] for i in range(1, len(curve)))
+    median_gap = gaps[len(gaps) // 2]
+    if median_gap <= 0:
+        return 0.0
+    periods_per_year = 365 * 86400 / median_gap
+    return mean / math.sqrt(var) * math.sqrt(periods_per_year)
 
 
 def run_grid(candles, capital: float, cfg: GridConfig,
@@ -166,7 +193,8 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         max_drawdown_pct=round(_metrics(curve), 2),
         trades=buys + sells, buys=buys, sells=sells,
         realized_grid_profit=round(realized, 2), fees_paid=round(fees, 2),
-        breaker_events=breaker_events, equity_curve=curve, trade_log=log)
+        breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
+        equity_curve=curve, trade_log=log)
 
 
 def run_dca(candles, capital: float, daily_usd: float = 50.0,
@@ -207,7 +235,8 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         final_equity=final, total_return_pct=round((final / capital - 1) * 100, 2),
         max_drawdown_pct=round(_metrics(curve), 2), trades=buys, buys=buys,
         sells=0, realized_grid_profit=0.0, fees_paid=round(fees, 2),
-        breaker_events=breaker_events, equity_curve=curve, trade_log=log)
+        breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
+        equity_curve=curve, trade_log=log)
 
 
 def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestResult:
@@ -221,5 +250,5 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         strategy="buy & hold", initial_usd=capital, final_equity=final,
         total_return_pct=round((final / capital - 1) * 100, 2),
         max_drawdown_pct=round(_metrics(curve), 2), trades=1, buys=1, sells=0,
-        realized_grid_profit=0.0, fees_paid=round(fee, 2), breaker_events=0,
+        realized_grid_profit=0.0, fees_paid=round(fee, 2), breaker_events=0, sharpe_ratio=round(_sharpe(curve), 2),
         equity_curve=curve, trade_log=[])

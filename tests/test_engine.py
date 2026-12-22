@@ -530,6 +530,33 @@ def test_cli_token_selection():
         raise AssertionError("unknown token was accepted")
 
 
+def test_sharpe_ratio_sign_flat_and_timeframe():
+    # Steady growth with small wobble: positive Sharpe on every strategy.
+    up = [Candle(1759276800 + i * 3600, p, p * 1.001, p * 0.999, p, 1.0)
+          for i, p in enumerate(100 * 1.002 ** i * (1 + 0.001 * math.sin(i))
+                                for i in range(200))]
+    assert run_buy_hold(up, 10000).sharpe_ratio > 0
+    assert run_grid(sawtooth(), 10000, GridConfig()).sharpe_ratio != 0
+    assert run_dca(up, 10000).sharpe_ratio > 0
+    # A crash is negative, and a perfectly flat series reports 0.0 instead
+    # of dividing by zero variance.
+    assert run_buy_hold(crash(), 10000).sharpe_ratio < 0
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000).sharpe_ratio == 0.0
+    # Same return path on daily candles annualizes sqrt(24)x smaller than
+    # hourly — the timeframe-aware convention, not a fixed hourly factor.
+    daily = [Candle(c.ts // 86400 * 86400 + (c.ts - 1759276800) // 3600 * 86400,
+                    c.open, c.high, c.low, c.close, c.volume) for c in up]
+    hourly_sharpe = run_buy_hold(up, 10000).sharpe_ratio
+    daily_sharpe = run_buy_hold(daily, 10000).sharpe_ratio
+    assert abs(hourly_sharpe / daily_sharpe - math.sqrt(24)) < 0.05, \
+        (hourly_sharpe, daily_sharpe)
+    # The MCP summary surfaces the new metric.
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("sharpe_ratio" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
