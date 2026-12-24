@@ -87,6 +87,7 @@ class BacktestResult:
     fees_paid: float
     breaker_events: int
     sharpe_ratio: float = 0.0   # annualized, zero risk-free rate (see _sharpe)
+    max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
 
@@ -98,6 +99,28 @@ def _metrics(curve: list) -> float:
         if peak > 0:
             max_dd = min(max_dd, eq / peak - 1.0)
     return max_dd * 100.0
+
+
+def _max_drawdown_days(curve: list) -> float:
+    """Longest time equity spent below a prior peak, in days.
+
+    Depth alone hides duration: a -10% dip that recovers in a day and one
+    that stays underwater for a month are very different risks for capital
+    locked in a grid. Measured peak-to-recovery; a drawdown still open at
+    the end of the series counts up to the last candle. A curve that never
+    dips below its running peak reports 0.0.
+    """
+    peak_eq, peak_ts, longest, underwater = -math.inf, None, 0.0, False
+    for ts, eq in curve:
+        if eq >= peak_eq:
+            if underwater:
+                longest = max(longest, (ts - peak_ts) / 86400)
+                underwater = False
+            peak_eq, peak_ts = eq, ts
+        else:
+            underwater = True
+            longest = max(longest, (ts - peak_ts) / 86400)
+    return longest
 
 
 def _sharpe(curve: list) -> float:
@@ -194,6 +217,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         trades=buys + sells, buys=buys, sells=sells,
         realized_grid_profit=round(realized, 2), fees_paid=round(fees, 2),
         breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
+        max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
 
@@ -236,6 +260,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         max_drawdown_pct=round(_metrics(curve), 2), trades=buys, buys=buys,
         sells=0, realized_grid_profit=0.0, fees_paid=round(fees, 2),
         breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
+        max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
 
@@ -251,4 +276,5 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         total_return_pct=round((final / capital - 1) * 100, 2),
         max_drawdown_pct=round(_metrics(curve), 2), trades=1, buys=1, sells=0,
         realized_grid_profit=0.0, fees_paid=round(fee, 2), breaker_events=0, sharpe_ratio=round(_sharpe(curve), 2),
+        max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])

@@ -16,10 +16,12 @@ prior BTC grid/DCA simulation research, but all code here is new.
 - **Grid backtest (A/B bands).** Starts from cash, buys one lot when price
   crosses down through a grid level, sells it one level up. 20 grids,
   configurable band (±40% / ±20%), per-grid size and fee (default 0.25%/side,
-  a typical DEX swap fee). Reports return, max drawdown, annualized Sharpe
-  ratio (zero risk-free rate, scaled by the median candle interval so hourly
-  and daily runs stay comparable), trade count, realized grid profit and
-  fees paid. DCA and buy & hold report the same metrics.
+  a typical DEX swap fee). Reports return, max drawdown, longest drawdown
+  duration in days (peak to recovery, or to the end of the series if equity
+  never recovers — how long capital stayed underwater, not just how deep),
+  annualized Sharpe ratio (zero risk-free rate, scaled by the median candle
+  interval so hourly and daily runs stay comparable), trade count, realized
+  grid profit and fees paid. DCA and buy & hold report the same metrics.
 - **Daily DCA** and **buy & hold** baselines on the identical series, so the
   grid has to earn its complexity.
 - **Circuit breaker.** If total equity falls below 80% of starting capital,

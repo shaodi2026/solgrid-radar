@@ -557,6 +557,29 @@ def test_sharpe_ratio_sign_flat_and_timeframe():
     assert all("sharpe_ratio" in s for s in out["results"])
 
 
+def test_max_drawdown_days_duration_and_recovery():
+    # Daily candles: peak on day 0, underwater days 1-9, recovered day 10.
+    prices = [100.0] + [90.0] * 9 + [101.0, 102.0]
+    dip = [Candle(1759276800 + i * 86400, p, p, p, p, 1.0)
+           for i, p in enumerate(prices)]
+    assert run_buy_hold(dip, 10000).max_drawdown_days == 10.0
+    # Never recovering counts to the last candle: 400 hourly crash candles
+    # span 399 hours = 16.625 days underwater.
+    assert run_buy_hold(crash(), 10000).max_drawdown_days == 16.62
+    # Flat and monotonically rising curves are never underwater.
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000).max_drawdown_days == 0.0
+    up = [Candle(1759276800 + i * 86400, p, p, p, p, 1.0)
+          for i, p in enumerate(100.0 + i for i in range(30))]
+    assert run_buy_hold(up, 10000).max_drawdown_days == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).max_drawdown_days > 0
+    assert run_dca(crash(), 10000).max_drawdown_days > 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("max_drawdown_days" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
