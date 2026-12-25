@@ -20,7 +20,10 @@ prior BTC grid/DCA simulation research, but all code here is new.
   duration in days (peak to recovery, or to the end of the series if equity
   never recovers — how long capital stayed underwater, not just how deep),
   annualized Sharpe ratio (zero risk-free rate, scaled by the median candle
-  interval so hourly and daily runs stay comparable), trade count, realized
+  interval so hourly and daily runs stay comparable), Calmar ratio
+  (annualized return per unit of max drawdown — return earned for the worst
+  peak-to-trough loss actually endured; 0.0 when there was no drawdown),
+  trade count, realized
   grid profit and fees paid. DCA and buy & hold report the same metrics.
 - **Daily DCA** and **buy & hold** baselines on the identical series, so the
   grid has to earn its complexity.
@@ -112,7 +115,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (22 checks)
+python3 tests/test_engine.py           # self-tests (24 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys

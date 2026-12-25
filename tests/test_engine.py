@@ -580,6 +580,32 @@ def test_max_drawdown_days_duration_and_recovery():
     assert all("max_drawdown_days" in s for s in out["results"])
 
 
+def test_calmar_ratio_return_per_drawdown():
+    # One year of daily candles ending +10% vs the first close: the
+    # annualized return is ~10%, so Calmar is ~0.10 / drawdown depth.
+    def year(dip_price, mid_price):
+        prices = [100.0, dip_price] + [mid_price] * 362 + [110.0]
+        return [Candle(1759276800 + i * 86400, p, p, p, p, 1.0)
+                for i, p in enumerate(prices)]
+    deep = run_buy_hold(year(50.0, 80.0), 10000)    # -50% max drawdown
+    shallow = run_buy_hold(year(80.0, 90.0), 10000)  # -20% max drawdown
+    assert deep.calmar_ratio == 0.2, deep.calmar_ratio
+    assert shallow.calmar_ratio == 0.5, shallow.calmar_ratio
+    # Same final return, deeper hole: strictly worse Calmar.
+    assert shallow.calmar_ratio > deep.calmar_ratio
+    # A losing series is negative; no drawdown at all reports 0.0
+    # instead of dividing by zero.
+    assert run_buy_hold(crash(), 10000).calmar_ratio < 0
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000).calmar_ratio == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).calmar_ratio != 0
+    assert run_dca(crash(), 10000).calmar_ratio < 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("calmar_ratio" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

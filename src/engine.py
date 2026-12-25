@@ -87,6 +87,7 @@ class BacktestResult:
     fees_paid: float
     breaker_events: int
     sharpe_ratio: float = 0.0   # annualized, zero risk-free rate (see _sharpe)
+    calmar_ratio: float = 0.0   # annualized return / |max drawdown| (see _calmar)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -147,6 +148,28 @@ def _sharpe(curve: list) -> float:
         return 0.0
     periods_per_year = 365 * 86400 / median_gap
     return mean / math.sqrt(var) * math.sqrt(periods_per_year)
+
+
+def _calmar(curve: list) -> float:
+    """Calmar ratio: annualized return divided by max drawdown depth.
+
+    Sharpe penalizes upside volatility too; Calmar only asks how much
+    return was earned per unit of worst peak-to-trough loss, which is
+    the risk a grid operator actually feels. Annualization uses the
+    curve's own time span, so hourly and daily runs of the same path
+    agree. A curve with no drawdown (or no time span) has no defined
+    ratio and reports 0.0, matching the flat-curve Sharpe convention,
+    rather than infinity.
+    """
+    if len(curve) < 2:
+        return 0.0
+    (t0, start), (t1, final) = curve[0], curve[-1]
+    span_years = (t1 - t0) / (365 * 86400)
+    drawdown = abs(_metrics(curve)) / 100.0
+    if span_years <= 0 or start <= 0 or drawdown <= 0:
+        return 0.0
+    annualized = (final / start) ** (1.0 / span_years) - 1.0 if final > 0 else -1.0
+    return annualized / drawdown
 
 
 def run_grid(candles, capital: float, cfg: GridConfig,
@@ -217,6 +240,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         trades=buys + sells, buys=buys, sells=sells,
         realized_grid_profit=round(realized, 2), fees_paid=round(fees, 2),
         breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
+        calmar_ratio=round(_calmar(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -260,6 +284,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         max_drawdown_pct=round(_metrics(curve), 2), trades=buys, buys=buys,
         sells=0, realized_grid_profit=0.0, fees_paid=round(fees, 2),
         breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
+        calmar_ratio=round(_calmar(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -276,5 +301,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         total_return_pct=round((final / capital - 1) * 100, 2),
         max_drawdown_pct=round(_metrics(curve), 2), trades=1, buys=1, sells=0,
         realized_grid_profit=0.0, fees_paid=round(fee, 2), breaker_events=0, sharpe_ratio=round(_sharpe(curve), 2),
+        calmar_ratio=round(_calmar(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])
