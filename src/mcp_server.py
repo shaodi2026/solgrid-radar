@@ -92,6 +92,7 @@ def _summarize(res) -> dict:
         "max_drawdown_pct": round(res.max_drawdown_pct, 2),
         "sharpe_ratio": round(res.sharpe_ratio, 2),
         "calmar_ratio": round(res.calmar_ratio, 2),
+        "sortino_ratio": round(res.sortino_ratio, 2),
         "max_drawdown_days": round(res.max_drawdown_days, 2),
         "trades": res.trades,
         "realized_grid_profit_usd": round(res.realized_grid_profit, 2),

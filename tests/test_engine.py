@@ -606,6 +606,40 @@ def test_calmar_ratio_return_per_drawdown():
     assert all("calmar_ratio" in s for s in out["results"])
 
 
+def test_sortino_ratio_downside_only():
+    # Big up jumps with small dips: Sharpe penalizes the upside jumps,
+    # Sortino does not, so Sortino reads far higher on the same curve.
+    prices, price = [], 100.0
+    for i in range(200):
+        price *= 1.01 if i % 3 else 0.998
+        prices.append(price)
+    up = [Candle(1759276800 + i * 3600, x, x, x, x, 1.0)
+          for i, x in enumerate(prices)]
+    res = run_buy_hold(up, 10000)
+    assert res.sortino_ratio > res.sharpe_ratio > 0, \
+        (res.sortino_ratio, res.sharpe_ratio)
+    # A crash is negative; flat and never-down curves report 0.0 instead
+    # of dividing by zero downside deviation.
+    assert run_buy_hold(crash(), 10000).sortino_ratio < 0
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000).sortino_ratio == 0.0
+    mono = [Candle(1759276800 + i * 86400, 100.0 + i, 100.0 + i,
+                   100.0 + i, 100.0 + i, 1.0) for i in range(30)]
+    assert run_buy_hold(mono, 10000).sortino_ratio == 0.0
+    # Same path on daily candles annualizes sqrt(24)x smaller than hourly,
+    # matching the Sharpe timeframe convention.
+    daily = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+             for i, x in enumerate(prices)]
+    ratio = res.sortino_ratio / run_buy_hold(daily, 10000).sortino_ratio
+    assert abs(ratio - math.sqrt(24)) < 0.05, ratio
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).sortino_ratio != 0
+    assert run_dca(crash(), 10000).sortino_ratio < 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("sortino_ratio" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

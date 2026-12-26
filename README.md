@@ -23,6 +23,8 @@ prior BTC grid/DCA simulation research, but all code here is new.
   interval so hourly and daily runs stay comparable), Calmar ratio
   (annualized return per unit of max drawdown — return earned for the worst
   peak-to-trough loss actually endured; 0.0 when there was no drawdown),
+  Sortino ratio (like Sharpe but only downside deviation counts, so sharp
+  up-moves are not penalized as risk; 0.0 when there was no down step),
   trade count, realized
   grid profit and fees paid. DCA and buy & hold report the same metrics.
 - **Daily DCA** and **buy & hold** baselines on the identical series, so the

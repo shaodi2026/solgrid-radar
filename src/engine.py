@@ -88,6 +88,7 @@ class BacktestResult:
     breaker_events: int
     sharpe_ratio: float = 0.0   # annualized, zero risk-free rate (see _sharpe)
     calmar_ratio: float = 0.0   # annualized return / |max drawdown| (see _calmar)
+    sortino_ratio: float = 0.0  # annualized, downside deviation only (see _sortino)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -148,6 +149,35 @@ def _sharpe(curve: list) -> float:
         return 0.0
     periods_per_year = 365 * 86400 / median_gap
     return mean / math.sqrt(var) * math.sqrt(periods_per_year)
+
+
+def _sortino(curve: list) -> float:
+    """Annualized Sortino ratio of the equity curve (target return 0).
+
+    Sharpe penalizes upside jumps the same as losses; a grid that earns
+    in sharp up-moves looks as "risky" as one that bleeds. Sortino only
+    counts downside deviation — the root-mean-square of negative per-step
+    returns over all steps — so it answers how much return was earned per
+    unit of harmful volatility. Annualization matches _sharpe (median
+    candle interval), keeping hourly and daily runs comparable. A curve
+    with no down step (or fewer than two steps) has no defined ratio and
+    reports 0.0, matching the flat-curve Sharpe/Calmar convention,
+    rather than infinity.
+    """
+    rets = [curve[i][1] / curve[i - 1][1] - 1.0
+            for i in range(1, len(curve)) if curve[i - 1][1] > 0]
+    if len(rets) < 2:
+        return 0.0
+    downside_var = sum(min(0.0, r) ** 2 for r in rets) / len(rets)
+    if downside_var <= 0:
+        return 0.0
+    gaps = sorted(curve[i][0] - curve[i - 1][0] for i in range(1, len(curve)))
+    median_gap = gaps[len(gaps) // 2]
+    if median_gap <= 0:
+        return 0.0
+    periods_per_year = 365 * 86400 / median_gap
+    mean = sum(rets) / len(rets)
+    return mean / math.sqrt(downside_var) * math.sqrt(periods_per_year)
 
 
 def _calmar(curve: list) -> float:
@@ -241,6 +271,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         realized_grid_profit=round(realized, 2), fees_paid=round(fees, 2),
         breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
         calmar_ratio=round(_calmar(curve), 2),
+        sortino_ratio=round(_sortino(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -285,6 +316,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         sells=0, realized_grid_profit=0.0, fees_paid=round(fees, 2),
         breaker_events=breaker_events, sharpe_ratio=round(_sharpe(curve), 2),
         calmar_ratio=round(_calmar(curve), 2),
+        sortino_ratio=round(_sortino(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -302,5 +334,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         max_drawdown_pct=round(_metrics(curve), 2), trades=1, buys=1, sells=0,
         realized_grid_profit=0.0, fees_paid=round(fee, 2), breaker_events=0, sharpe_ratio=round(_sharpe(curve), 2),
         calmar_ratio=round(_calmar(curve), 2),
+        sortino_ratio=round(_sortino(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])
