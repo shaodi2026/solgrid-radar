@@ -640,6 +640,35 @@ def test_sortino_ratio_downside_only():
     assert all("sortino_ratio" in s for s in out["results"])
 
 
+def test_annualized_volatility_pct_raw_swing():
+    # Alternating +10%/-10% daily steps: stdev is exactly 10%, so the
+    # annualized figure is 10% * sqrt(365) regardless of direction.
+    prices, price = [100.0], 100.0
+    for i in range(60):
+        price *= 1.1 if i % 2 == 0 else 0.9
+        prices.append(price)
+    daily = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+             for i, x in enumerate(prices)]
+    res = run_buy_hold(daily, 10000)
+    assert abs(res.annualized_volatility_pct - 10 * math.sqrt(365)) < 0.1, \
+        res.annualized_volatility_pct
+    # Same path hourly annualizes sqrt(24)x larger, matching Sharpe.
+    hourly = [Candle(1759276800 + i * 3600, x, x, x, x, 1.0)
+              for i, x in enumerate(prices)]
+    ratio = run_buy_hold(hourly, 10000).annualized_volatility_pct \
+        / res.annualized_volatility_pct
+    assert abs(ratio - math.sqrt(24)) < 0.05, ratio
+    # Flat curve reports 0.0; grid and DCA report a positive swing,
+    # and the MCP summary surfaces the field.
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000).annualized_volatility_pct == 0.0
+    assert run_grid(sawtooth(), 10000, GridConfig()).annualized_volatility_pct > 0
+    assert run_dca(sawtooth(), 10000).annualized_volatility_pct > 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("annualized_volatility_pct" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
