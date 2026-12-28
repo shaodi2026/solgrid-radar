@@ -90,6 +90,7 @@ class BacktestResult:
     calmar_ratio: float = 0.0   # annualized return / |max drawdown| (see _calmar)
     sortino_ratio: float = 0.0  # annualized, downside deviation only (see _sortino)
     annualized_volatility_pct: float = 0.0  # stdev of step returns, annualized %
+    omega_ratio: float = 0.0    # sum of gains / sum of losses, threshold 0 (see _omega)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -208,6 +209,32 @@ def _annualized_volatility_pct(curve: list) -> float:
     periods_per_year = 365 * 86400 / median_gap
     return math.sqrt(var) * math.sqrt(periods_per_year) * 100.0
 
+def _omega(curve: list) -> float:
+    """Omega ratio of the equity curve at a 0% threshold.
+
+    Sharpe and Sortino summarize returns by mean and dispersion, which
+    hides asymmetry: a grid with many small wins and a few large losses
+    can share a Sharpe with the mirror-image path. Omega compares the
+    total upside to the total downside directly — sum of positive
+    per-step returns over sum of absolute negative ones — so 1.0 is
+    break-even, above 1.0 means gains outweigh losses step for step.
+    A curve with no down step has no defined ratio and reports 0.0,
+    matching the Sortino/Calmar convention, rather than infinity; a
+    curve with losses but no gains naturally reports 0.0.
+    """
+    gains = losses = 0.0
+    for i in range(1, len(curve)):
+        if curve[i - 1][1] <= 0:
+            continue
+        r = curve[i][1] / curve[i - 1][1] - 1.0
+        if r > 0:
+            gains += r
+        else:
+            losses -= r
+    if losses <= 0:
+        return 0.0
+    return gains / losses
+
 
 def _calmar(curve: list) -> float:
     """Calmar ratio: annualized return divided by max drawdown depth.
@@ -302,6 +329,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         calmar_ratio=round(_calmar(curve), 2),
         sortino_ratio=round(_sortino(curve), 2),
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
+        omega_ratio=round(_omega(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -348,6 +376,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         calmar_ratio=round(_calmar(curve), 2),
         sortino_ratio=round(_sortino(curve), 2),
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
+        omega_ratio=round(_omega(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -367,5 +396,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         calmar_ratio=round(_calmar(curve), 2),
         sortino_ratio=round(_sortino(curve), 2),
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
+        omega_ratio=round(_omega(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])

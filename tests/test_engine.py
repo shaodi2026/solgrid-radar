@@ -669,6 +669,41 @@ def test_annualized_volatility_pct_raw_swing():
     assert all("annualized_volatility_pct" in s for s in out["results"])
 
 
+def test_omega_ratio_upside_over_downside():
+    # Steps of +20%/-10% repeated: total gains 40%, total losses 20%,
+    # so Omega is exactly 2.0 regardless of compounding order.
+    prices, price = [100.0], 100.0
+    for i in range(4):
+        price *= 1.2 if i % 2 == 0 else 0.9
+        prices.append(price)
+    candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+               for i, x in enumerate(prices)]
+    assert run_buy_hold(candles, 10000).omega_ratio == 2.0
+    # Mirror image (+10%/-20%) flips it below break-even at 0.5, and a
+    # crash sits between 0 and 1: losses outweigh gains step for step.
+    prices, price = [100.0], 100.0
+    for i in range(4):
+        price *= 1.1 if i % 2 == 0 else 0.8
+        prices.append(price)
+    mirror = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+              for i, x in enumerate(prices)]
+    assert run_buy_hold(mirror, 10000).omega_ratio == 0.5
+    assert 0 <= run_buy_hold(crash(), 10000).omega_ratio < 1
+    # Flat and never-down curves report 0.0 instead of infinity,
+    # matching the Sortino/Calmar convention.
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000).omega_ratio == 0.0
+    mono = [Candle(1759276800 + i * 86400, 100.0 + i, 100.0 + i,
+                   100.0 + i, 100.0 + i, 1.0) for i in range(30)]
+    assert run_buy_hold(mono, 10000).omega_ratio == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).omega_ratio > 0
+    assert run_dca(sawtooth(), 10000).omega_ratio > 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("omega_ratio" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

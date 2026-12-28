@@ -27,6 +27,9 @@ prior BTC grid/DCA simulation research, but all code here is new.
   up-moves are not penalized as risk; 0.0 when there was no down step),
   annualized volatility in percent (the raw equity swing size the ratios
   fold away, so per-grid capital can be sized against it),
+  Omega ratio (total upside over total downside across steps at a 0%
+  threshold — 1.0 is break-even, above 1.0 gains outweigh losses; exposes
+  the win/loss asymmetry Sharpe hides; 0.0 when there was no down step),
   trade count, realized
   grid profit and fees paid. DCA and buy & hold report the same metrics.
 - **Daily DCA** and **buy & hold** baselines on the identical series, so the
@@ -119,7 +122,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (24 checks)
+python3 tests/test_engine.py           # self-tests (27 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys
