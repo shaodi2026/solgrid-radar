@@ -30,6 +30,9 @@ prior BTC grid/DCA simulation research, but all code here is new.
   Omega ratio (total upside over total downside across steps at a 0%
   threshold — 1.0 is break-even, above 1.0 gains outweigh losses; exposes
   the win/loss asymmetry Sharpe hides; 0.0 when there was no down step),
+  Ulcer Index in percent (root-mean-square drawdown depth at every point,
+  so a brief deep dip scores lower than the same depth held for weeks —
+  the typical underwater depth max drawdown and duration each miss),
   trade count, realized
   grid profit and fees paid. DCA and buy & hold report the same metrics.
 - **Daily DCA** and **buy & hold** baselines on the identical series, so the
@@ -122,7 +125,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (27 checks)
+python3 tests/test_engine.py           # self-tests (28 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys

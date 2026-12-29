@@ -704,6 +704,39 @@ def test_omega_ratio_upside_over_downside():
     assert all("omega_ratio" in s for s in out["results"])
 
 
+def test_ulcer_index_depth_and_duration():
+    # Equity 100 -> 90 -> 100 (buy & hold, fee 0 via flat start check
+    # below uses default fee, so compare shape not exact fee drag):
+    # drawdowns are 0%, -10%, 0%, so Ulcer = sqrt(100/3) ~= 5.77.
+    prices = [100.0, 90.0, 100.0]
+    candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+               for i, x in enumerate(prices)]
+    res = run_buy_hold(candles, 10000, fee_rate=0.0)
+    assert abs(res.ulcer_index_pct - math.sqrt(100 / 3)) < 0.01, \
+        res.ulcer_index_pct
+    assert res.max_drawdown_pct == -10.0
+    # Same -10% depth held longer scores higher: duration matters,
+    # which max drawdown alone cannot see.
+    held = [100.0] + [90.0] * 9 + [100.0]
+    held_candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+                    for i, x in enumerate(held)]
+    held_res = run_buy_hold(held_candles, 10000, fee_rate=0.0)
+    assert held_res.max_drawdown_pct == -10.0
+    assert held_res.ulcer_index_pct > res.ulcer_index_pct
+    # Flat and never-down curves report 0.0.
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000, fee_rate=0.0).ulcer_index_pct == 0.0
+    mono = [Candle(1759276800 + i * 86400, 100.0 + i, 100.0 + i,
+                   100.0 + i, 100.0 + i, 1.0) for i in range(30)]
+    assert run_buy_hold(mono, 10000, fee_rate=0.0).ulcer_index_pct == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).ulcer_index_pct > 0
+    assert run_dca(crash(), 10000).ulcer_index_pct > 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("ulcer_index_pct" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

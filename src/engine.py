@@ -91,6 +91,7 @@ class BacktestResult:
     sortino_ratio: float = 0.0  # annualized, downside deviation only (see _sortino)
     annualized_volatility_pct: float = 0.0  # stdev of step returns, annualized %
     omega_ratio: float = 0.0    # sum of gains / sum of losses, threshold 0 (see _omega)
+    ulcer_index_pct: float = 0.0  # RMS drawdown depth % (see _ulcer_index)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -236,6 +237,28 @@ def _omega(curve: list) -> float:
     return gains / losses
 
 
+def _ulcer_index(curve: list) -> float:
+    """Ulcer Index of the equity curve, in percent.
+
+    Max drawdown reports only the single worst trough and
+    max_drawdown_days only the longest underwater span; neither says
+    how deep equity typically sat below its peak. The Ulcer Index is
+    the root-mean-square of the percentage drawdown at every point,
+    so a brief deep dip scores lower than the same depth held for
+    weeks, and squaring penalizes deep drawdowns more than shallow
+    ones. A curve that never dips below its running peak reports 0.0.
+    """
+    if not curve:
+        return 0.0
+    peak, sq_sum = -math.inf, 0.0
+    for _, eq in curve:
+        peak = max(peak, eq)
+        if peak > 0:
+            dd_pct = (eq / peak - 1.0) * 100.0
+            sq_sum += dd_pct ** 2
+    return math.sqrt(sq_sum / len(curve))
+
+
 def _calmar(curve: list) -> float:
     """Calmar ratio: annualized return divided by max drawdown depth.
 
@@ -330,6 +353,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         sortino_ratio=round(_sortino(curve), 2),
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
         omega_ratio=round(_omega(curve), 2),
+        ulcer_index_pct=round(_ulcer_index(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -377,6 +401,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         sortino_ratio=round(_sortino(curve), 2),
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
         omega_ratio=round(_omega(curve), 2),
+        ulcer_index_pct=round(_ulcer_index(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -397,5 +422,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         sortino_ratio=round(_sortino(curve), 2),
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
         omega_ratio=round(_omega(curve), 2),
+        ulcer_index_pct=round(_ulcer_index(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])
