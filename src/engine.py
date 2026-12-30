@@ -92,6 +92,7 @@ class BacktestResult:
     annualized_volatility_pct: float = 0.0  # stdev of step returns, annualized %
     omega_ratio: float = 0.0    # sum of gains / sum of losses, threshold 0 (see _omega)
     ulcer_index_pct: float = 0.0  # RMS drawdown depth % (see _ulcer_index)
+    martin_ratio: float = 0.0   # annualized return / Ulcer Index (see _martin)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -259,6 +260,30 @@ def _ulcer_index(curve: list) -> float:
     return math.sqrt(sq_sum / len(curve))
 
 
+
+def _martin(curve: list) -> float:
+    """Martin ratio: annualized return divided by the Ulcer Index.
+
+    Calmar divides by the single worst drawdown, so a brief spike down
+    and a long shallow bleed with the same trough score alike. The
+    Martin ratio divides by the Ulcer Index instead — the RMS drawdown
+    depth over the whole curve — rewarding return earned without
+    sitting underwater. Annualization matches _calmar (curve time
+    span). A curve that never dips (Ulcer 0) or has no time span has
+    no defined ratio and reports 0.0, matching the other conventions,
+    rather than infinity.
+    """
+    if len(curve) < 2:
+        return 0.0
+    (t0, start), (t1, final) = curve[0], curve[-1]
+    span_years = (t1 - t0) / (365 * 86400)
+    ulcer = _ulcer_index(curve) / 100.0
+    if span_years <= 0 or start <= 0 or ulcer <= 0:
+        return 0.0
+    annualized = (final / start) ** (1.0 / span_years) - 1.0 if final > 0 else -1.0
+    return annualized / ulcer
+
+
 def _calmar(curve: list) -> float:
     """Calmar ratio: annualized return divided by max drawdown depth.
 
@@ -354,6 +379,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
         omega_ratio=round(_omega(curve), 2),
         ulcer_index_pct=round(_ulcer_index(curve), 2),
+        martin_ratio=round(_martin(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -402,6 +428,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
         omega_ratio=round(_omega(curve), 2),
         ulcer_index_pct=round(_ulcer_index(curve), 2),
+        martin_ratio=round(_martin(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -423,5 +450,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         annualized_volatility_pct=round(_annualized_volatility_pct(curve), 2),
         omega_ratio=round(_omega(curve), 2),
         ulcer_index_pct=round(_ulcer_index(curve), 2),
+        martin_ratio=round(_martin(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])
