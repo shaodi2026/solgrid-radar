@@ -772,6 +772,41 @@ def test_martin_ratio_return_per_ulcer():
     assert all("martin_ratio" in s for s in out["results"])
 
 
+def test_pain_index_mean_drawdown_depth():
+    # Equity 100 -> 90 -> 100 (fee 0): depths are 0%, 10%, 0%, so the
+    # Pain Index (mean depth) is 10/3 ~= 3.33, below the Ulcer Index
+    # sqrt(100/3) ~= 5.77 for the same curve: RMS penalizes the one
+    # deep dip, the mean does not.
+    prices = [100.0, 90.0, 100.0]
+    candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+               for i, x in enumerate(prices)]
+    res = run_buy_hold(candles, 10000, fee_rate=0.0)
+    assert abs(res.pain_index_pct - 10 / 3) < 0.01, res.pain_index_pct
+    assert res.pain_index_pct < res.ulcer_index_pct
+    # Same -10% depth held for most of the series: mean depth rises
+    # toward 10 and the Pain/Ulcer gap narrows (long shallow bleed
+    # vs one deep dip), while max drawdown cannot tell them apart.
+    held = [100.0] + [90.0] * 9 + [100.0]
+    held_candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+                    for i, x in enumerate(held)]
+    held_res = run_buy_hold(held_candles, 10000, fee_rate=0.0)
+    assert held_res.max_drawdown_pct == res.max_drawdown_pct == -10.0
+    assert abs(held_res.pain_index_pct - 90 / 11) < 0.01
+    assert held_res.pain_index_pct <= held_res.ulcer_index_pct
+    # Flat and never-down curves report 0.0.
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000, fee_rate=0.0).pain_index_pct == 0.0
+    mono = [Candle(1759276800 + i * 86400, 100.0 + i, 100.0 + i,
+                   100.0 + i, 100.0 + i, 1.0) for i in range(30)]
+    assert run_buy_hold(mono, 10000, fee_rate=0.0).pain_index_pct == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).pain_index_pct > 0
+    assert run_dca(crash(), 10000).pain_index_pct > 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("pain_index_pct" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

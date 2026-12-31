@@ -93,6 +93,7 @@ class BacktestResult:
     omega_ratio: float = 0.0    # sum of gains / sum of losses, threshold 0 (see _omega)
     ulcer_index_pct: float = 0.0  # RMS drawdown depth % (see _ulcer_index)
     martin_ratio: float = 0.0   # annualized return / Ulcer Index (see _martin)
+    pain_index_pct: float = 0.0  # mean drawdown depth % (see _pain_index)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -261,6 +262,28 @@ def _ulcer_index(curve: list) -> float:
 
 
 
+def _pain_index(curve: list) -> float:
+    """Pain Index of the equity curve, in percent.
+
+    The mean percentage drawdown at every point: how far below its
+    running peak equity sat on a typical candle. It complements the
+    Ulcer Index (the RMS of the same depths): Ulcer squares each depth
+    so deep drawdowns dominate, while Pain weights every underwater
+    candle equally, so the gap between the two exposes whether pain
+    came from a few deep dips (Ulcer >> Pain) or a long shallow bleed
+    (Ulcer ~= Pain). Pain can never exceed Ulcer for the same curve.
+    A curve that never dips below its running peak reports 0.0.
+    """
+    if not curve:
+        return 0.0
+    peak, depth_sum = -math.inf, 0.0
+    for _, eq in curve:
+        peak = max(peak, eq)
+        if peak > 0:
+            depth_sum += (1.0 - eq / peak) * 100.0
+    return depth_sum / len(curve)
+
+
 def _martin(curve: list) -> float:
     """Martin ratio: annualized return divided by the Ulcer Index.
 
@@ -380,6 +403,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         omega_ratio=round(_omega(curve), 2),
         ulcer_index_pct=round(_ulcer_index(curve), 2),
         martin_ratio=round(_martin(curve), 2),
+        pain_index_pct=round(_pain_index(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -429,6 +453,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         omega_ratio=round(_omega(curve), 2),
         ulcer_index_pct=round(_ulcer_index(curve), 2),
         martin_ratio=round(_martin(curve), 2),
+        pain_index_pct=round(_pain_index(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -451,5 +476,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         omega_ratio=round(_omega(curve), 2),
         ulcer_index_pct=round(_ulcer_index(curve), 2),
         martin_ratio=round(_martin(curve), 2),
+        pain_index_pct=round(_pain_index(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])

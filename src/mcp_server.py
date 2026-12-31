@@ -97,6 +97,7 @@ def _summarize(res) -> dict:
         "omega_ratio": round(res.omega_ratio, 2),
         "ulcer_index_pct": round(res.ulcer_index_pct, 2),
         "martin_ratio": round(res.martin_ratio, 2),
+        "pain_index_pct": round(res.pain_index_pct, 2),
         "max_drawdown_days": round(res.max_drawdown_days, 2),
         "trades": res.trades,
         "realized_grid_profit_usd": round(res.realized_grid_profit, 2),
