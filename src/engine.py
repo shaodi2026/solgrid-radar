@@ -94,6 +94,7 @@ class BacktestResult:
     ulcer_index_pct: float = 0.0  # RMS drawdown depth % (see _ulcer_index)
     martin_ratio: float = 0.0   # annualized return / Ulcer Index (see _martin)
     pain_index_pct: float = 0.0  # mean drawdown depth % (see _pain_index)
+    pain_ratio: float = 0.0     # annualized return / Pain Index (see _pain_ratio)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -284,6 +285,30 @@ def _pain_index(curve: list) -> float:
     return depth_sum / len(curve)
 
 
+def _pain_ratio(curve: list) -> float:
+    """Pain ratio: annualized return divided by the Pain Index.
+
+    Martin divides by the Ulcer Index (RMS depth), so a few deep dips
+    dominate the denominator. The Pain ratio divides by the Pain Index
+    (mean depth) instead, charging equally for every underwater candle:
+    a long shallow bleed that Martin forgives still drags this ratio
+    down. Because Pain <= Ulcer, Pain ratio >= Martin for a positive
+    return (and more negative for a losing curve). Annualization
+    matches _calmar/_martin (curve time span). A curve that never dips
+    (Pain 0) or has no time span reports 0.0, matching the other
+    conventions, rather than infinity.
+    """
+    if len(curve) < 2:
+        return 0.0
+    (t0, start), (t1, final) = curve[0], curve[-1]
+    span_years = (t1 - t0) / (365 * 86400)
+    pain = _pain_index(curve) / 100.0
+    if span_years <= 0 or start <= 0 or pain <= 0:
+        return 0.0
+    annualized = (final / start) ** (1.0 / span_years) - 1.0 if final > 0 else -1.0
+    return annualized / pain
+
+
 def _martin(curve: list) -> float:
     """Martin ratio: annualized return divided by the Ulcer Index.
 
@@ -404,6 +429,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         ulcer_index_pct=round(_ulcer_index(curve), 2),
         martin_ratio=round(_martin(curve), 2),
         pain_index_pct=round(_pain_index(curve), 2),
+        pain_ratio=round(_pain_ratio(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -454,6 +480,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         ulcer_index_pct=round(_ulcer_index(curve), 2),
         martin_ratio=round(_martin(curve), 2),
         pain_index_pct=round(_pain_index(curve), 2),
+        pain_ratio=round(_pain_ratio(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -477,5 +504,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         ulcer_index_pct=round(_ulcer_index(curve), 2),
         martin_ratio=round(_martin(curve), 2),
         pain_index_pct=round(_pain_index(curve), 2),
+        pain_ratio=round(_pain_ratio(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])

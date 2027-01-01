@@ -807,6 +807,44 @@ def test_pain_index_mean_drawdown_depth():
     assert all("pain_index_pct" in s for s in out["results"])
 
 
+
+def test_pain_ratio_return_per_mean_depth():
+    # One year, 100 -> 90 -> 110 (fee 0): annualized return is exactly
+    # +10%, Pain Index is 10/3 ~= 3.33%, so Pain ratio = 0.10/0.0333
+    # = 3.0. Since Pain <= Ulcer, it must sit above Martin (1.73) on
+    # this winning path. Held at 90 most of the year (same return and
+    # max drawdown): Pain rises to 8% and the ratio falls to 1.25 —
+    # the long shallow bleed is charged candle by candle.
+    base = 1759276800
+    candles = [Candle(base, 100.0, 100.0, 100.0, 100.0, 1.0),
+               Candle(base + 182 * 86400, 90.0, 90.0, 90.0, 90.0, 1.0),
+               Candle(base + 365 * 86400, 110.0, 110.0, 110.0, 110.0, 1.0)]
+    res = run_buy_hold(candles, 10000, fee_rate=0.0)
+    assert abs(res.pain_ratio - 3.0) < 0.01, res.pain_ratio
+    assert res.pain_ratio > res.martin_ratio > 0
+    held_prices = [100.0] + [90.0] * 8 + [110.0]
+    held = [Candle(base + round(i * 365 / 9) * 86400, x, x, x, x, 1.0)
+            for i, x in enumerate(held_prices)]
+    held_res = run_buy_hold(held, 10000, fee_rate=0.0)
+    assert held_res.max_drawdown_pct == res.max_drawdown_pct == -10.0
+    assert abs(held_res.pain_ratio - 1.25) < 0.01, held_res.pain_ratio
+    assert held_res.pain_ratio < res.pain_ratio
+    # A losing path reports a negative Pain ratio; flat and never-down
+    # curves report 0.0 instead of infinity (Pain 0).
+    assert run_buy_hold(crash(), 10000).pain_ratio < 0
+    flat = [Candle(base + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000, fee_rate=0.0).pain_ratio == 0.0
+    mono = [Candle(base + i * 86400, 100.0 + i, 100.0 + i,
+                   100.0 + i, 100.0 + i, 1.0) for i in range(30)]
+    assert run_buy_hold(mono, 10000, fee_rate=0.0).pain_ratio == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert run_grid(sawtooth(), 10000, GridConfig()).pain_ratio != 0
+    assert run_dca(crash(), 10000).pain_ratio < 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("pain_ratio" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
