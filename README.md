@@ -42,7 +42,11 @@ prior BTC grid/DCA simulation research, but all code here is new.
   close together means a long shallow bleed), Pain ratio (annualized
   return per unit of Pain Index — like Martin but charging equally for
   every underwater candle, so a long shallow bleed is not forgiven;
-  0.0 when equity never dipped), trade count, realized
+  0.0 when equity never dipped), underwater time in percent (share of
+  candles equity sat below its running peak — how often it was
+  underwater at all, which depth and longest-stretch metrics miss;
+  read beside max drawdown days to separate chronic small dips from
+  one long lock-up), trade count, realized
   grid profit and fees paid. DCA and buy & hold report the same metrics.
 - **Daily DCA** and **buy & hold** baselines on the identical series, so the
   grid has to earn its complexity.
@@ -134,7 +138,7 @@ trading only.
 
 ```bash
 python3 src/run_backtest.py            # offline, synthetic fixtures
-python3 tests/test_engine.py           # self-tests (31 checks)
+python3 tests/test_engine.py           # self-tests (32 checks)
 
 export COINGECKO_API_KEY=your_key      # never commit this
 export COINGECKO_PLAN=analyst          # hackathon key; use demo for Demo keys

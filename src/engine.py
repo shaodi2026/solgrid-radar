@@ -95,6 +95,7 @@ class BacktestResult:
     martin_ratio: float = 0.0   # annualized return / Ulcer Index (see _martin)
     pain_index_pct: float = 0.0  # mean drawdown depth % (see _pain_index)
     pain_ratio: float = 0.0     # annualized return / Pain Index (see _pain_ratio)
+    underwater_time_pct: float = 0.0  # % of candles below peak (see _underwater_time_pct)
     max_drawdown_days: float = 0.0  # longest peak-to-recovery span (see below)
     equity_curve: list = field(default_factory=list)   # [[ts, equity], ...]
     trade_log: list = field(default_factory=list)
@@ -261,6 +262,28 @@ def _ulcer_index(curve: list) -> float:
             sq_sum += dd_pct ** 2
     return math.sqrt(sq_sum / len(curve))
 
+
+
+def _underwater_time_pct(curve: list) -> float:
+    """Share of candles spent below the running equity peak, in percent.
+
+    Max drawdown says how deep, max_drawdown_days how long the single
+    worst stretch lasted, and Pain/Ulcer how deep on a typical candle;
+    none says how often equity was underwater at all. A grid can dip
+    briefly many times (high underwater share, short longest stretch)
+    or sink once and stay down (similar share, long stretch) — reading
+    this beside max_drawdown_days separates chronic small dips from one
+    long lock-up. Points exactly at the peak count as recovered, so a
+    flat or never-down curve reports 0.0.
+    """
+    if not curve:
+        return 0.0
+    peak, underwater = -math.inf, 0
+    for _, eq in curve:
+        peak = max(peak, eq)
+        if eq < peak:
+            underwater += 1
+    return underwater / len(curve) * 100.0
 
 
 def _pain_index(curve: list) -> float:
@@ -430,6 +453,7 @@ def run_grid(candles, capital: float, cfg: GridConfig,
         martin_ratio=round(_martin(curve), 2),
         pain_index_pct=round(_pain_index(curve), 2),
         pain_ratio=round(_pain_ratio(curve), 2),
+        underwater_time_pct=round(_underwater_time_pct(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -481,6 +505,7 @@ def run_dca(candles, capital: float, daily_usd: float = 50.0,
         martin_ratio=round(_martin(curve), 2),
         pain_index_pct=round(_pain_index(curve), 2),
         pain_ratio=round(_pain_ratio(curve), 2),
+        underwater_time_pct=round(_underwater_time_pct(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=log)
 
@@ -505,5 +530,6 @@ def run_buy_hold(candles, capital: float, fee_rate: float = 0.0025) -> BacktestR
         martin_ratio=round(_martin(curve), 2),
         pain_index_pct=round(_pain_index(curve), 2),
         pain_ratio=round(_pain_ratio(curve), 2),
+        underwater_time_pct=round(_underwater_time_pct(curve), 2),
         max_drawdown_days=round(_max_drawdown_days(curve), 2),
         equity_curve=curve, trade_log=[])

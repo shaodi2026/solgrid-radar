@@ -845,6 +845,48 @@ def test_pain_ratio_return_per_mean_depth():
     assert all("pain_ratio" in s for s in out["results"])
 
 
+def test_underwater_time_pct_share_below_peak():
+    # Equity 100 -> 90 -> 100 (fee 0): one of three candles sits below
+    # the running peak, so underwater time is 100/3 ~= 33.33%, even
+    # though the dip is -10% deep. Holding 90 for 9 of 11 candles keeps
+    # the same max drawdown but raises the share to 9/11 ~= 81.82%:
+    # frequency of being underwater is what depth metrics cannot see.
+    prices = [100.0, 90.0, 100.0]
+    candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+               for i, x in enumerate(prices)]
+    res = run_buy_hold(candles, 10000, fee_rate=0.0)
+    assert abs(res.underwater_time_pct - 100 / 3) < 0.01, res.underwater_time_pct
+    held = [100.0] + [90.0] * 9 + [100.0]
+    held_candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+                    for i, x in enumerate(held)]
+    held_res = run_buy_hold(held_candles, 10000, fee_rate=0.0)
+    assert held_res.max_drawdown_pct == res.max_drawdown_pct == -10.0
+    assert abs(held_res.underwater_time_pct - 900 / 11) < 0.01
+    assert held_res.underwater_time_pct > res.underwater_time_pct
+    # Repeated brief dips: underwater share is high while the longest
+    # single stretch stays two days peak-to-recovery, unlike held.
+    saw = [100.0, 90.0] * 5 + [100.0]
+    saw_candles = [Candle(1759276800 + i * 86400, x, x, x, x, 1.0)
+                   for i, x in enumerate(saw)]
+    saw_res = run_buy_hold(saw_candles, 10000, fee_rate=0.0)
+    assert abs(saw_res.underwater_time_pct - 500 / 11) < 0.01
+    assert saw_res.max_drawdown_days == 2.0
+    assert held_res.max_drawdown_days > saw_res.max_drawdown_days
+    # Flat and never-down curves report 0.0; points at the peak count
+    # as recovered, not underwater.
+    flat = [Candle(1759276800 + i * 3600, 100.0, 100.0, 100.0, 100.0, 1.0)
+            for i in range(50)]
+    assert run_buy_hold(flat, 10000, fee_rate=0.0).underwater_time_pct == 0.0
+    mono = [Candle(1759276800 + i * 86400, 100.0 + i, 100.0 + i,
+                   100.0 + i, 100.0 + i, 1.0) for i in range(30)]
+    assert run_buy_hold(mono, 10000, fee_rate=0.0).underwater_time_pct == 0.0
+    # Grid and DCA report it too, and the MCP summary surfaces it.
+    assert 0 < run_grid(sawtooth(), 10000, GridConfig()).underwater_time_pct <= 100
+    assert run_dca(crash(), 10000).underwater_time_pct > 0
+    out = mcp_call_tool("backtest_token", {"token": "SOL"})
+    assert all("underwater_time_pct" in s for s in out["results"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
